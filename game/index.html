@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Orbit Grab</title>
+<style>
+  html,body{margin:0;height:100%;background:#0a0713;overflow:hidden;
+    font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#f4f0ff}
+  #wrap{position:fixed;inset:0;display:grid;place-items:center}
+  canvas{display:block;image-rendering:pixelated;box-shadow:0 0 0 1px #2a1f4d,0 24px 80px #000a}
+  #hint{position:fixed;left:0;right:0;bottom:14px;text-align:center;font-size:13px;color:#9a8fc4;letter-spacing:.08em}
+  #hint b{color:#ffd166}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="c" width="960" height="600"></canvas></div>
+<div id="hint">← → or A / D to steer &nbsp;·&nbsp; grab <b>gems</b>, dodge <b>meteors</b> &nbsp;·&nbsp; SPACE to start</div>
+<script>
+(() => {
+  const W = 960, H = 600;
+  const cv = document.getElementById('c');
+  const ctx = cv.getContext('2d');
+
+  // ---- tiny state -----------------------------------------------------------
+  const state = {
+    mode: 'title',        // title | play | over
+    score: 0,
+    best: 0,
+    lives: 3,
+    t: 0,                 // seconds elapsed
+    spawnGem: 0,
+    spawnRock: 0,
+    shake: 0,
+  };
+
+  const ship = { x: W / 2, y: H - 74, vx: 0, w: 54, h: 40 };
+  const keys = Object.create(null);
+  const gems = [], rocks = [], sparks = [], stars = [];
+
+  for (let i = 0; i < 90; i++) {
+    stars.push({ x: Math.random() * W, y: Math.random() * H, z: 0.3 + Math.random() * 0.7 });
+  }
+
+  const rand = (a, b) => a + Math.random() * (b - a);
+
+  function reset() {
+    state.score = 0; state.lives = 3; state.t = 0;
+    state.spawnGem = 0; state.spawnRock = 1.6; state.shake = 0;
+    gems.length = rocks.length = sparks.length = 0;
+    ship.x = W / 2; ship.vx = 0;
+  }
+
+  function burst(x, y, hue, n) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, s = rand(40, 260);
+      sparks.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: rand(.3, .8), hue });
+    }
+  }
+
+  // ---- input ----------------------------------------------------------------
+  addEventListener('keydown', e => {
+    keys[e.code] = true;
+    if (e.code === 'Space') {
+      if (state.mode !== 'play') { reset(); state.mode = 'play'; }
+      e.preventDefault();
+    }
+  });
+  addEventListener('keyup', e => { keys[e.code] = false; });
+
+  // ---- update ---------------------------------------------------------------
+  function update(dt) {
+    state.t += dt;
+    if (state.shake > 0) state.shake = Math.max(0, state.shake - dt * 3);
+
+    // parallax stars
+    for (const s of stars) { s.y += (12 + 40 * s.z) * dt; if (s.y > H) { s.y = -2; s.x = Math.random() * W; } }
+
+    if (state.mode !== 'play') { stepSparks(dt); return; }
+
+    // ship steering with a little inertia
+    const left = keys.ArrowLeft || keys.KeyA;
+    const right = keys.ArrowRight || keys.KeyD;
+    const accel = 2600, damp = 0.86;
+    if (left) ship.vx -= accel * dt;
+    if (right) ship.vx += accel * dt;
+    ship.vx *= Math.pow(damp, dt * 60);
+    ship.x += ship.vx * dt;
+    if (ship.x < ship.w / 2) { ship.x = ship.w / 2; ship.vx = 0; }
+    if (ship.x > W - ship.w / 2) { ship.x = W - ship.w / 2; ship.vx = 0; }
+
+    // spawn
+    const level = 1 + state.t / 22;
+    state.spawnGem -= dt;
+    state.spawnRock -= dt;
+    if (state.spawnGem <= 0) { state.spawnGem = rand(0.42, 0.9) / level; spawnGem(); }
+    if (state.spawnRock <= 0) { state.spawnRock = rand(0.7, 1.5) / level; spawnRock(); }
+
+    // gems
+    for (let i = gems.length - 1; i >= 0; i--) {
+      const g = gems[i];
+      g.y += g.vy * dt; g.spin += dt * 3;
+      if (hits(ship, g, 30, 30)) {
+        state.score += 10 + Math.floor(state.t);
+        burst(g.x, g.y, 150, 16);
+        gems.splice(i, 1); continue;
+      }
+      if (g.y > H + 30) gems.splice(i, 1);
+    }
+    // rocks
+    for (let i = rocks.length - 1; i >= 0; i--) {
+      const r = rocks[i];
+      r.y += r.vy * dt; r.rot += r.spin * dt;
+      if (hits(ship, r, r.r * 1.4, r.r * 1.4)) {
+        state.lives--; state.shake = 1;
+        burst(r.x, r.y, 12, 26);
+        rocks.splice(i, 1);
+        if (state.lives <= 0) { state.mode = 'over'; state.best = Math.max(state.best, state.score); }
+        continue;
+      }
+      if (r.y > H + 40) rocks.splice(i, 1);
+    }
+    stepSparks(dt);
+  }
+
+  function stepSparks(dt) {
+    for (let i = sparks.length - 1; i >= 0; i--) {
+      const p = sparks[i];
+      p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 420 * dt;
+      if (p.life <= 0) sparks.splice(i, 1);
+    }
+  }
+
+  function spawnGem() {
+    const big = Math.random() < 0.16;
+    gems.push({ x: rand(40, W - 40), y: -24, vy: rand(120, 200), spin: Math.random() * 6,
+                big, col: big ? '#ffd166' : '#6ee7ff' });
+  }
+  function spawnRock() {
+    const r = rand(14, 30);
+    rocks.push({ x: rand(r, W - r), y: -r * 2, r, vy: rand(150, 260),
+                 rot: Math.random() * 6, spin: rand(-3, 3) });
+  }
+  function hits(a, b, bw, bh) {
+    return Math.abs(a.x - b.x) < (ship.w / 2 + bw / 2) && Math.abs(a.y - b.y) < (ship.h / 2 + bh / 2);
+  }
+
+  // ---- draw -----------------------------------------------------------------
+  function draw() {
+    ctx.save();
+    if (state.shake > 0) {
+      ctx.translate(rand(-1, 1) * 8 * state.shake, rand(-1, 1) * 8 * state.shake);
+    }
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#120a24'); g.addColorStop(1, '#070410');
+    ctx.fillStyle = g; ctx.fillRect(-20, -20, W + 40, H + 40);
+
+    for (const s of stars) {
+      ctx.globalAlpha = 0.25 + s.z * 0.6;
+      ctx.fillStyle = '#cbd3ff';
+      ctx.fillRect(s.x, s.y, 1.6 * s.z + 0.6, 1.6 * s.z + 0.6);
+    }
+    ctx.globalAlpha = 1;
+
+    // gems
+    for (const gm of gems) {
+      ctx.save(); ctx.translate(gm.x, gm.y); ctx.rotate(gm.spin);
+      const s = gm.big ? 17 : 12;
+      ctx.shadowBlur = 22; ctx.shadowColor = gm.col;
+      ctx.fillStyle = gm.col;
+      ctx.beginPath();
+      ctx.moveTo(0, -s); ctx.lineTo(s * 0.8, 0); ctx.lineTo(0, s); ctx.lineTo(-s * 0.8, 0);
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
+      ctx.shadowBlur = 0;
+    }
+    // rocks
+    for (const r of rocks) {
+      ctx.save(); ctx.translate(r.x, r.y); ctx.rotate(r.rot);
+      ctx.fillStyle = '#5b5670'; ctx.strokeStyle = '#8f88b8'; ctx.lineWidth = 2;
+      ctx.beginPath();
+      const n = 7;
+      for (let i = 0; i < n; i++) {
+        const a = i / n * Math.PI * 2;
+        const rr = r.r * (0.78 + 0.22 * Math.sin(i * 2.3 + r.r));
+        i ? ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr) : ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
+      }
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.restore();
+    }
+    // sparks
+    for (const p of sparks) {
+      ctx.globalAlpha = Math.max(0, p.life);
+      ctx.fillStyle = `hsl(${p.hue} 100% 62%)`;
+      ctx.fillRect(p.x - 2, p.y - 2, 4, 4);
+    }
+    ctx.globalAlpha = 1;
+
+    if (state.mode !== 'over') drawShip();
+    drawHud();
+    if (state.mode === 'title') drawTitle();
+    if (state.mode === 'over') drawOver();
+    ctx.restore();
+  }
+
+  function drawShip() {
+    ctx.save();
+    ctx.translate(ship.x, ship.y);
+    ctx.rotate(Math.max(-0.22, Math.min(0.22, ship.vx / 1400)));
+    ctx.shadowBlur = 18; ctx.shadowColor = '#ff5db1';
+    ctx.fillStyle = '#ff5db1';
+    ctx.beginPath();
+    ctx.moveTo(0, -ship.h / 2);
+    ctx.lineTo(ship.w / 2, ship.h / 2);
+    ctx.lineTo(0, ship.h / 5);
+    ctx.lineTo(-ship.w / 2, ship.h / 2);
+    ctx.closePath(); ctx.fill();
+    ctx.shadowBlur = 0;
+    // thruster flame
+    const f = 12 + Math.abs(ship.vx) / 40 + Math.sin(performance.now() / 40) * 4;
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    ctx.moveTo(-8, ship.h / 2 - 2); ctx.lineTo(0, ship.h / 2 + f); ctx.lineTo(8, ship.h / 2 - 2);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+
+  function drawHud() {
+    ctx.fillStyle = '#f4f0ff';
+    ctx.font = '700 30px ui-monospace,Menlo,monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText('SCORE ' + state.score, 24, 46);
+    ctx.font = '600 18px ui-monospace,Menlo,monospace';
+    ctx.fillStyle = '#9a8fc4';
+    ctx.fillText('BEST ' + state.best, 24, 74);
+    ctx.textAlign = 'right';
+    for (let i = 0; i < 3; i++) {
+      ctx.fillStyle = i < state.lives ? '#ff5db1' : '#3a2f5c';
+      ctx.beginPath(); ctx.arc(W - 34 - i * 34, 40, 11, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  function drawTitle() {
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fff';
+    ctx.font = '800 78px system-ui,sans-serif';
+    ctx.shadowBlur = 30; ctx.shadowColor = '#c41c83';
+    ctx.fillText('ORBIT GRAB', W / 2, H / 2 - 10);
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#ffd166';
+    ctx.font = '600 24px system-ui,sans-serif';
+    ctx.fillText('one prompt · one tiny game', W / 2, H / 2 + 44);
+    ctx.fillStyle = '#9a8fc4';
+    ctx.font = '600 20px ui-monospace,monospace';
+    ctx.fillText('press SPACE', W / 2, H / 2 + 100);
+  }
+
+  function drawOver() {
+    ctx.fillStyle = '#070410cc'; ctx.fillRect(0, 0, W, H);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fff';
+    ctx.font = '800 60px system-ui,sans-serif';
+    ctx.fillText('GAME OVER', W / 2, H / 2 - 30);
+    ctx.fillStyle = '#ffd166';
+    ctx.font = '700 34px ui-monospace,monospace';
+    ctx.fillText('score ' + state.score, W / 2, H / 2 + 30);
+    ctx.fillStyle = '#9a8fc4';
+    ctx.font = '600 20px ui-monospace,monospace';
+    ctx.fillText('press SPACE to play again', W / 2, H / 2 + 84);
+  }
+
+  // ---- loop -----------------------------------------------------------------
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.033, (now - last) / 1000);
+    last = now;
+    update(dt);
+    draw();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  // A hook so a demo driver can step the game's real physics at a fixed timestep and grab the
+  // canvas without a human or a real-time clock — used to record the promo clip smoothly.
+  // Never active during normal play; only the recorder reads it.
+  window.__orbit = { state, ship, keys, gems, rocks, reset, spawnGem, spawnRock, step: update, draw, W, H };
+})();
+</script>
+</body>
+</html>
