@@ -59,7 +59,7 @@ function main(): void {
   }
   copyFileSync(postSrc, join(OUTPUT_DIR, 'POST.json'));
 
-  // 2. Carry the game so the built artefact travels with the entry.
+  // 2. Carry the game and the entry's own terms so the built artefact travels with the entry.
   let gameFiles: string[] = [];
   try {
     gameFiles = copyTree(join(BOT_DIR, 'game'), join(OUTPUT_DIR, 'game'));
@@ -67,15 +67,22 @@ function main(): void {
     console.error(`game/ could not be copied: ${(err as Error).message}`);
     process.exit(1);
   }
+  const extra: string[] = [];
+  for (const name of ['LICENSE', 'README.md']) {
+    try {
+      copyFileSync(join(BOT_DIR, name), join(OUTPUT_DIR, name));
+      extra.push(name);
+    } catch { /* optional: a missing README or LICENSE is not a reason to fail an entry */ }
+  }
 
   // 3. A manifest of exactly what was published, for the record.
   writeFileSync(join(OUTPUT_DIR, 'published.json'), JSON.stringify({
     program: 'orbit-grab',
     post: post.url,
-    files: ['POST.json', ...gameFiles.map(f => `game/${f}`)],
+    files: ['POST.json', ...extra, ...gameFiles.map(f => `game/${f}`)],
   }, null, 2) + '\n');
 
-  console.log(`published ${post.url} (${gameFiles.length + 2} files) to ${OUTPUT_DIR}`);
+  console.log(`published ${post.url} (${gameFiles.length + extra.length + 1} files) to ${OUTPUT_DIR}`);
 }
 
 main();

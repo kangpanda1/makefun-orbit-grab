@@ -1,0 +1,10 @@
+{
+  "program": "orbit-grab",
+  "post": "https://x.com/IrfanNugroho123/status/PLACEHOLDER",
+  "files": [
+    "POST.json",
+    "LICENSE",
+    "README.md",
+    "game/index.html"
+  ]
+}
